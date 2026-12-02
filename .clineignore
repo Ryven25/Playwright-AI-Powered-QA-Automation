@@ -1,0 +1,5 @@
+.triage-artifacts/
+.test-artifacts/
+playwright-report/
+test-results/data/
+test-results/trace/

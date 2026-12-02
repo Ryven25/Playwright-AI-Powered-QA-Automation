@@ -1,3 +1,6 @@
-## Playwright test reporting
-
-After every Playwright test run, always output the exact summary statistics in chat (number of passed, failed, and skipped tests—checking test-results/.last-run.json or playwright-report if console output is truncated) and leave the terminal tab open after the run completes.
+## Test Execution Reporting Rules
+- Run Playwright tests in PowerShell with both compact console output and JSON summary:
+  `$env:PLAYWRIGHT_JSON_OUTPUT_NAME="test-results/summary.json"; npx playwright test --reporter=dot,json`
+- Never open `playwright-report/` or `.triage-artifacts/`.
+- After every Playwright test run, read `stats` from `test-results/summary.json` (`expected` = passed, `unexpected` = failed, `skipped` = skipped, `flaky` = flaky) and always output the exact `passed`, `failed`, and `skipped` counts in chat.
+- Leave the terminal tab open after the test run finishes; do not close or dismiss the active terminal view.
