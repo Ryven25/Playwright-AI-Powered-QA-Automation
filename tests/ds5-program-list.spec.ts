@@ -83,6 +83,7 @@ test.describe('DS-5: Program List Display - Positive Flows', () => {
 
 test.describe('DS-5: Program List Display - Empty State (AC2)', () => {
   test('TC-006: Empty state when no programs exist', async ({ page }) => {
+    test.setTimeout(120_000);
     test.skip(
       !process.env.DIDAXIS_API_TOKEN,
       'DIDAXIS_API_TOKEN required to wipe programs for AC2 empty state'

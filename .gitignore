@@ -10,3 +10,6 @@ blob-report/
 playwright/.cache/
 .playwright-mcp/
 .DS_Store
+.cursorrules
+.triage-artifacts/
+instruction.md

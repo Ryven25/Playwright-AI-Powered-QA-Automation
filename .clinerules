@@ -1,0 +1,3 @@
+## Playwright test reporting
+
+After every Playwright test run, always output the exact summary statistics in chat (number of passed, failed, and skipped tests—checking test-results/.last-run.json or playwright-report if console output is truncated) and leave the terminal tab open after the run completes.

@@ -453,3 +453,5 @@
 8. **Clear completed button** — Not mentioned but part of the "remove" workflow. Covered in TC-013.
 9. **Toggle-all** — Not mentioned in ACs but exists in the app. Covered in TC-010, TC-210.
 10. **Browser scope** — Chromium only per current config.
+
+Тест подключения Cline пройден

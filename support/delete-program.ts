@@ -97,15 +97,42 @@ export async function deleteProgramById(id: string): Promise<DeleteProgramResult
   };
 }
 
-export async function deleteProgramsByIds(
-  ids: string[]
-): Promise<DeleteProgramResult[]> {
-  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
-  const results: DeleteProgramResult[] = [];
+/** Cap parallel DELETEs so shared Didaxis env is not flooded. */
+const DEFAULT_DELETE_CONCURRENCY = 8;
 
-  for (const id of uniqueIds) {
-    results.push(await deleteProgramById(id));
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index]);
+    }
   }
 
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return results;
+}
+
+export async function deleteProgramsByIds(
+  ids: string[],
+  concurrency = DEFAULT_DELETE_CONCURRENCY
+): Promise<DeleteProgramResult[]> {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  return mapWithConcurrency(
+    uniqueIds,
+    Math.max(1, concurrency),
+    deleteProgramById
+  );
 }
