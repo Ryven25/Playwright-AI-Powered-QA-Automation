@@ -34,16 +34,18 @@ test.describe('DS-4: Delete Program - Positive Flows', () => {
   test('TC-02: Confirming deletion removes the program from the list', { tag: '@smoke' }, async ({ page }) => {
     const programs = new ProgramsPage(page);
     const name = unique('Test Program');
-    await createProgramAndTrack(programs, name);
+    const programId = await createProgramAndTrack(programs, name);
 
     page.once('dialog', (dialog) => dialog.accept());
     const deleted = page.waitForResponse(
       (resp) =>
-        resp.url().includes('/api/programs/') && resp.request().method() === 'DELETE'
+        new URL(resp.url()).pathname.endsWith(`/api/programs/${programId}`) &&
+        resp.request().method() === 'DELETE'
     );
 
     await programs.clickDelete(name);
-    await deleted;
+    const response = await deleted;
+    expect(response.ok()).toBeTruthy();
     await expect(programs.programRow(name)).toHaveCount(0);
   });
 
