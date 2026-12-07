@@ -27,5 +27,8 @@
   },
   "dependencies": {
     "dotenv": "^17.4.2"
+  },
+  "overrides": {
+    "qs": "^6.17.1"
   }
 }
