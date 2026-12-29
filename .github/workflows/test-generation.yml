@@ -19,7 +19,7 @@ jobs:
   generate:
     name: Generate tests from Jira backlog
     timeout-minutes: 120
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: dev1
 
     env:
