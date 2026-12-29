@@ -11,7 +11,7 @@ test.describe('DS-1: Create Program - Positive Flows', () => {
     await programs.goto();
   });
 
-  test('TC-01: Successfully create a new program with valid data', async ({ page }) => {
+  test('TC-01: Successfully create a new program with valid data', { tag: '@sanity' }, async ({ page }) => {
     const programs = new ProgramsPage(page);
     const name = programName();
     await createProgramAndTrack(programs, name, 'Automated test program');

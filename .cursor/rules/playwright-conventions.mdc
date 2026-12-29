@@ -140,9 +140,9 @@ test.beforeEach(async ({ page }) => {       // logs in before EVERY test — slo
 
 **Why:** per-test UI login multiplies runtime and adds a flaky dependency to every test. The auth file is git-ignored and regenerated each run (locally and in CI). Credentials come from `process.env`, never hardcoded.
 
-## 5. Test data — unique, self-cleaning, isolated
+## 5. Test isolation — unique data and restore mutated state
 
-Every test creates its own data with a unique name and cleans up after itself. Tests must not depend on each other or on leftover state.
+Every test creates its own data with a unique name and cleans up after itself. Tests must not depend on each other or on leftover state. **Any test that mutates state must register an `afterEach` or `afterAll` hook that restores the original state**, even when the test fails. This includes shared/global locale, roles, flags, settings, and test-owned records.
 
 ✅ **Good**
 
@@ -156,7 +156,7 @@ test('creates a program', async ({ page, request }) => {
 });
 
 test.afterEach(async ({ request }) => {
-  await cleanupProgramsByPrefix(request, 'Web Dev-');   // API teardown
+  await cleanupProgramsByPrefix(request, 'Web Dev-'); // API teardown for this test's own records
 });
 ```
 
@@ -170,20 +170,20 @@ test('creates a program', async ({ page }) => {
 
 **Why:** shared or static data makes tests order-dependent and flaky in parallel. `Date.now()` keeps names unique; API cleanup is faster and more reliable than clicking through the UI.
 
-## 6. Tags — exactly one importance tag per `test()`
+## 6. Tags — exactly one approved tag per test
 
-Every `test()` carries **exactly one** tag. Never tag `test.describe()`. Run slices with `npm run test:smoke` (etc.) or `npx playwright test --grep @smoke`.
+Every `test()` carries **exactly one** of `@smoke`, `@sanity`, `@regression`, `@api`, `@e2e`, or `@destructive`. Never tag `test.describe()`. `@destructive` is reserved **only** for tests that mutate shared/global state (locale, roles, feature flags, tenant settings); tests with only test-owned data keep their importance tag. Every state-mutating test must have an `afterEach` or `afterAll` revert/cleanup hook. Destructive tests run serially; the npm slice uses one worker.
 
-| Tag | When to use | Local run | CI (`.github/workflows/playwright.yml`) |
-| --- | --- | --- | --- |
-| `@smoke` | Fast critical-path checks after deploy | `npm run test:smoke` | Every **pull request** |
-| `@sanity` | Broader happy-path verification, still quick | `npm run test:sanity` | Every **push** |
-| `@regression` | Edge cases, validation depth, known-bug guards | `npm run test:regression` | Tag slice only — **full suite** on **workflow_dispatch** (Actions → Run workflow) |
-| `@api` | Contract checks, `request` fixture, or route-mocked API behavior | `npm run test:api` | Included in full-suite regression run |
-| `@e2e` | Full UI journeys (default for self-cleaning CRUD flows) | `npm run test:e2e` | Included in full-suite regression run |
-| `@destructive` | **Only** tests that mutate **shared/global** state (locale, roles, feature flags, tenant settings) | `npm run test:destructive` (`--workers=1`) | Included in full-suite regression run (`--workers=1` when run locally) |
+| Tag | Use for | Command |
+| --- | --- | --- |
+| `@smoke` | Small, critical-path checks | `npm run test:smoke` |
+| `@sanity` | Quick broader happy-path checks | `npm run test:sanity` |
+| `@regression` | Validation, edge cases, and known-bug guards | `npm run test:regression` |
+| `@api` | API contracts, request-fixture checks, or route-mocked API behavior | `npm run test:api` |
+| `@e2e` | Complete UI journeys; default for self-cleaning CRUD flows | `npm run test:e2e` |
+| `@destructive` | Shared/global-state mutation only; must restore state and run serially | `npm run test:destructive` (`--workers=1`) |
 
-`@destructive` is **not** for tests that create and delete their own data — those keep `@smoke` / `@e2e` / `@regression`. Permission **probes** that only read shared state stay on their importance tag.
+One tag is required per test even if a test fits multiple descriptions; choose the tag that best describes its primary purpose. A test that creates and deletes only its own data keeps its importance tag, not `@destructive`. Read-only permission probes keep their importance tag too.
 
 ✅ **Good**
 
@@ -194,7 +194,8 @@ test('TC-002: Successfully create a program', { tag: '@smoke' }, async ({ page }
   await expect(programs.programName(name)).toBeVisible();
 });
 
-// Mutates tenant locale — global, must revert and run serially
+// Mutates tenant locale — shared/global state, so it is destructive and must revert.
+test.describe.configure({ mode: 'serial' });
 test('TC-099: Dashboard respects fr-CA locale', { tag: '@destructive' }, async ({ page }) => {
   const previous = await getTenantLocale();
   await setTenantLocale('fr-CA');
@@ -206,7 +207,7 @@ test('TC-099: Dashboard respects fr-CA locale', { tag: '@destructive' }, async (
   }
 });
 test.afterEach(async () => {
-  await revertTenantLocale(); // required on ANY state-mutating test
+  await revertTenantLocale(); // runs after pass or failure; required for every mutation
 });
 ```
 
@@ -220,27 +221,46 @@ test('creates a program', { tag: ['@smoke', '@e2e'] }, async () => {}); // more 
 test('deletes own program', { tag: '@destructive' }, async () => {}); // self-cleaning — use @e2e
 ```
 
-**Why:** tags slice CI and local runs by risk and runtime. `@destructive` serializes workers because shared state cannot be isolated per test; every state-mutating test must revert in `afterEach` or `afterAll` so the next run starts clean.
+**Why:** one approved tag makes slices predictable. Shared/global mutations can interfere with other tests, so they are destructive, serial, and must restore prior state in teardown. Self-cleaning test-owned records are isolated and do not become destructive just because they are created/deleted.
 
-## 7. Test data — factories, fixtures, enums, env
+## 7. Test data — factories, curated invalid sets, env, enums
 
 | Kind | Location | Use for |
 | --- | --- | --- |
-| Happy-path builders | `test-data/factories/` | Names, emails, payloads via Faker + `Date.now()` uniqueness |
-| Invalid / edge inputs | `test-data/*.ts` static sets | Curated whitespace, duplicates, boundary strings |
+| Happy-path factories | `test-data/factories/` | Realistic names and payloads with `@faker-js/faker`; add uniqueness where records persist |
+| Invalid / edge inputs | Curated static `.ts` files under `test-data/` | Explicit whitespace, malformed, and boundary-value sets |
 | Secrets & URLs | `process.env` | `DIDAXIS_URL`, credentials, API tokens — never literals |
-| Repeated strings | `test-data/routes.ts`, enums | Paths, roles, UI labels used in 2+ places |
+| Repeated values | Enums/constants under `test-data/` | Paths, roles, and UI messages reused in multiple tests |
 
 ✅ **Good**
 
 ```tsx
-import { buildProgramName, buildProgramPayload } from '../test-data/factories/program.factory';
+import { buildProgramPayload } from '../test-data/factories/program.factory';
 import { INVALID_PROGRAM_NAMES } from '../test-data/invalid-program-names';
 import { AppRoute } from '../test-data/routes';
 
-const { name, description } = buildProgramPayload({ name: buildProgramName('Nursing') });
+const { name, description } = buildProgramPayload();
 await page.goto(AppRoute.Programs);
 await modal.fillProgramName(INVALID_PROGRAM_NAMES.whitespaceOnly);
+```
+
+Example factory (`test-data/factories/program.factory.ts`):
+
+```typescript
+import { faker } from '@faker-js/faker';
+
+export interface ProgramPayload {
+  name: string;
+  description: string;
+}
+
+export function buildProgramPayload(): ProgramPayload {
+  const uniqueSuffix = `${Date.now()}-${faker.string.alphanumeric(6)}`;
+  return {
+    name: `${faker.word.adjective()} ${faker.word.noun()} ${uniqueSuffix}`,
+    description: faker.lorem.sentence(),
+  };
+}
 ```
 
 ❌ **Bad**

@@ -40,7 +40,7 @@ test.describe('DS-5: Program List Display - Positive Flows', () => {
     await programs.goto();
   });
 
-  test('TC-001: Programs page shows heading and description', async ({ page }) => {
+  test('TC-001: Programs page shows heading and description', { tag: '@sanity' }, async ({ page }) => {
     const programs = new ProgramsPage(page);
     await expect(programs.heading).toBeVisible();
     await expect(programs.pageDescription).toBeVisible();

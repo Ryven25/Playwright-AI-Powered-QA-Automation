@@ -1,146 +1,126 @@
 #!/usr/bin/env node
-/**
- * afterFileEdit guard for tests/** — blocks weakened assertions (exit 2).
- * Reads hook payload JSON from stdin: { file_path, edits: [{ old_string, new_string }] }.
- */
+/** Cursor afterFileEdit guard. Input JSON: { file_path, edits: [{ old_string, new_string }] }. */
+'use strict';
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const TESTS_PATTERN = /(?:^|[\\/])tests[\\/]/;
+function deny(message) {
+  process.stderr.write(`guard-test-assertions: BLOCKED — ${message}\n`);
+  process.exit(2);
+}
 
 function readStdin() {
   return new Promise((resolve, reject) => {
     let input = '';
     process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (chunk) => {
-      input += chunk;
-    });
+    process.stdin.on('data', (chunk) => { input += chunk; });
     process.stdin.on('end', () => resolve(input));
     process.stdin.on('error', reject);
   });
 }
 
-/** Strip block comments; leave line structure for line-based checks. */
-function stripBlockComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '');
+function normalizePath(filePath) {
+  return filePath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-function stripTrailingLineComment(line) {
-  return line.replace(/\/\/.*$/, '');
-}
-
-function countActiveExpects(source) {
-  const withoutBlocks = stripBlockComments(source);
-  let count = 0;
-  for (const line of withoutBlocks.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('//')) continue;
-    const code = stripTrailingLineComment(line);
-    const matches = code.match(/\bexpect\s*\(/g);
-    if (matches) count += matches.length;
-  }
-  return count;
-}
-
-function isExpectLineCommented(line) {
-  const trimmed = line.trim();
-  if (!/\bexpect\s*\(/.test(line)) return false;
-  if (trimmed.startsWith('//')) return true;
-  // Block-comment-only line (after block strip this line may be empty)
-  const code = stripTrailingLineComment(stripBlockComments(line));
-  return !/\bexpect\s*\(/.test(code) && /\bexpect\s*\(/.test(line);
-}
-
-function expectWasCommentedOut(before, after) {
-  const beforeLines = before.split('\n');
-  const afterLines = after.split('\n');
-  const lineCount = Math.max(beforeLines.length, afterLines.length);
-
-  for (let i = 0; i < lineCount; i += 1) {
-    const beforeLine = beforeLines[i] ?? '';
-    const afterLine = afterLines[i] ?? '';
-    const beforeActive = /\bexpect\s*\(/.test(stripTrailingLineComment(beforeLine)) &&
-      !beforeLine.trim().startsWith('//');
-    if (beforeActive && isExpectLineCommented(afterLine)) {
-      return true;
-    }
-  }
-
-  // Whole-line delete of an expect is caught by count drop; partial block wrap:
-  const beforeCount = countActiveExpects(before);
-  const afterCount = countActiveExpects(after);
-  if (beforeCount > afterCount) {
-    const beforeRaw = (before.match(/\bexpect\s*\(/g) || []).length;
-    const afterRaw = (after.match(/\bexpect\s*\(/g) || []).length;
-    if (afterRaw >= beforeRaw && afterCount < beforeCount) {
-      return true;
-    }
-  }
-
-  return false;
+function isGuardedPath(filePath) {
+  const normalized = normalizePath(filePath);
+  return /(?:^|\/)tests\//.test(normalized) || /(?:^|\/)pages\//.test(normalized);
 }
 
 function reconstructBefore(afterContent, edits) {
   let before = afterContent;
   for (let i = edits.length - 1; i >= 0; i -= 1) {
-    const { old_string: oldString, new_string: newString } = edits[i] ?? {};
-    if (typeof oldString !== 'string' || typeof newString !== 'string') continue;
-    if (!before.includes(newString)) {
-      before = before.replace(newString, oldString);
-    } else {
-      before = before.replace(newString, oldString);
+    const edit = edits[i] || {};
+    if (typeof edit.old_string === 'string' && typeof edit.new_string === 'string') {
+      const index = before.indexOf(edit.new_string);
+      if (index !== -1) {
+        before = before.slice(0, index) + edit.old_string + before.slice(index + edit.new_string.length);
+      }
     }
   }
   return before;
 }
 
-function isTestsFile(filePath) {
-  const normalized = filePath.split(path.sep).join('/');
-  return TESTS_PATTERN.test(normalized) &&
-    (normalized.endsWith('.spec.ts') ||
-      normalized.endsWith('.spec.tsx') ||
-      normalized.endsWith('.test.ts') ||
-      normalized.endsWith('.test.tsx'));
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((line) => line.replace(/(^|[^:])\/\/.*$/, '$1'))
+    .join('\n');
 }
 
-function analyzeAssertionChange(before, after) {
-  const beforeCount = countActiveExpects(before);
-  const afterCount = countActiveExpects(after);
-  const commentedOut = expectWasCommentedOut(before, after);
-
-  if (afterCount < beforeCount) {
-    return {
-      blocked: true,
-      reason: `active expect( count dropped (${beforeCount} → ${afterCount})`,
-      beforeCount,
-      afterCount,
-      commentedOut,
-    };
-  }
-
-  if (commentedOut) {
-    return {
-      blocked: true,
-      reason: 'an expect( was commented out',
-      beforeCount,
-      afterCount,
-      commentedOut: true,
-    };
-  }
-
-  return {
-    blocked: false,
-    reason: 'assertions unchanged',
-    beforeCount,
-    afterCount,
-    commentedOut: false,
-  };
+function countExpects(source) {
+  return (stripComments(source).match(/\bexpect\s*\(/g) || []).length;
 }
 
-function deny(message) {
-  process.stderr.write(`${message}\n`);
-  process.exit(2);
+function extractExpectCalls(source) {
+  const text = stripComments(source);
+  const calls = [];
+  const matcher = /\bexpect\s*\(/g;
+  let match;
+
+  while ((match = matcher.exec(text))) {
+    const start = match.index;
+    let depth = 1;
+    let quote = null;
+    let escaped = false;
+    let end = matcher.lastIndex;
+    for (; end < text.length && depth > 0; end += 1) {
+      const char = text[end];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'" || char === '`') { quote = char; continue; }
+      if (char === '(') depth += 1;
+      else if (char === ')') depth -= 1;
+    }
+    calls.push(text.slice(start, end));
+    matcher.lastIndex = end;
+  }
+  return calls;
+}
+
+function normalizeExpect(call) {
+  return call.replace(/\s+/g, '');
+}
+
+function violation(source) {
+  const code = stripComments(source);
+  if (/\b(?:page|this\.page)\.waitForTimeout\s*\(/.test(code)) return 'page.waitForTimeout is forbidden';
+  if (/\b(?:getBy|locator)\s*\(\s*(['"`])xpath=/.test(code) || /\blocator\s*\(\s*(['"`])\.\//.test(code)) return 'XPath locator is forbidden';
+  if (/:\s*any\b|\bas\s+any\b|<\s*any\s*>/.test(code)) return 'the any type is forbidden';
+  if (/\b(?:test|it)\.describe\s*\([^\n]*\btag\s*:/.test(code)) return 'test.describe() cannot carry a tag';
+  if (/\b(?:password|passwd|secret|api[_-]?token|access[_-]?token|client[_-]?secret)\b\s*[:=]\s*(['"`])[^'"`\s]{4,}\1/i.test(code)) return 'hardcoded credential is forbidden';
+  return null;
+}
+
+function weakenedExpect(before, after) {
+  const beforeCalls = extractExpectCalls(before);
+  const afterCalls = extractExpectCalls(after);
+  if (afterCalls.length < beforeCalls.length) return `expect( count dropped (${beforeCalls.length} to ${afterCalls.length})`;
+
+  const remaining = afterCalls.map(normalizeExpect);
+  for (const call of beforeCalls) {
+    const normalized = normalizeExpect(call);
+    const index = remaining.indexOf(normalized);
+    if (index !== -1) {
+      remaining.splice(index, 1);
+      continue;
+    }
+
+    // If the subject and matcher remain but the matcher was changed to a weaker form, block it.
+    const subject = (call.match(/^\bexpect\s*\(([^)]*)\)/) || [])[1];
+    if (subject && afterCalls.some((candidate) => candidate.includes(subject) && candidate.length < call.length)) {
+      return 'an expect(...) assertion was shortened or weakened';
+    }
+    return 'an existing expect(...) assertion was removed or changed';
+  }
+  return null;
 }
 
 async function main() {
@@ -148,37 +128,31 @@ async function main() {
   try {
     const raw = await readStdin();
     payload = raw.trim() ? JSON.parse(raw) : {};
-  } catch (err) {
-    deny(`guard-test-assertions: invalid stdin JSON (${err.message})`);
+  } catch (error) {
+    deny(`invalid stdin JSON (${error.message})`);
   }
 
   const filePath = payload.file_path;
-  if (!filePath || !isTestsFile(filePath)) {
-    process.exit(0);
+  if (typeof filePath !== 'string' || !isGuardedPath(filePath)) process.exit(0);
+
+  let after;
+  try {
+    after = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    deny(`cannot read ${filePath} (${error.message})`);
   }
 
   const edits = Array.isArray(payload.edits) ? payload.edits : [];
-  let afterContent;
-  try {
-    afterContent = fs.readFileSync(filePath, 'utf8');
-  } catch (err) {
-    deny(`guard-test-assertions: cannot read ${filePath} (${err.message})`);
-  }
+  const before = reconstructBefore(after, edits);
+  const bad = violation(after);
+  if (bad) deny(`${path.basename(filePath)}: ${bad}`);
 
-  const beforeContent = reconstructBefore(afterContent, edits);
-  const result = analyzeAssertionChange(beforeContent, afterContent);
-
-  if (result.blocked) {
-    deny(
-      `guard-test-assertions: BLOCKED edit to ${path.basename(filePath)} — ${result.reason}. ` +
-        `Refuse to weaken assertions (see playwright-conventions Refusals). ` +
-        `Active expect( count: ${result.beforeCount} → ${result.afterCount}.`
-    );
+  if (/(?:^|\/)tests\//.test(normalizePath(filePath))) {
+    const weakened = weakenedExpect(before, after);
+    if (weakened) deny(`${path.basename(filePath)}: ${weakened}`);
   }
 
   process.exit(0);
 }
 
-main().catch((err) => {
-  deny(`guard-test-assertions: unexpected error (${err.message})`);
-});
+main().catch((error) => deny(`unexpected error (${error.message})`));

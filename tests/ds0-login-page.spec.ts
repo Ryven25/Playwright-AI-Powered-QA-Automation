@@ -25,7 +25,7 @@ test.describe('Login page', () => {
     await expect(login.signInButton).toBeVisible();
   });
 
-  test('TC-03: Valid credentials sign in and reach programs', async ({ page }) => {
+  test('TC-03: Valid credentials sign in and reach programs', { tag: '@sanity' }, async ({ page }) => {
     const login = new LoginPage(page);
     await login.goto();
     await login.signIn(process.env.DIDAXIS_EMAIL!, process.env.DIDAXIS_PASSWORD!);

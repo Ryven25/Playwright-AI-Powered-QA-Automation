@@ -1,0 +1,50 @@
+---
+alwaysApply: true
+description: Always-on non-negotiable standards for this Playwright project.
+---
+# Playwright Project Constitution
+
+| MUST | Standard |
+| --- | --- |
+| Locators | Prefer user-facing role/label locators; keep locators in page objects. |
+| Assertions | Use auto-retrying web-first Playwright assertions. |
+| Authentication | Reuse the setup project's `storageState`; never log in per test unless testing login. |
+| Test data | Use unique, isolated data and clean up every test's own records. |
+| Tags | Give each test exactly one approved tag: `@smoke`, `@sanity`, `@regression`, `@api`, `@e2e`, or `@destructive`. Never tag `test.describe()`. |
+
+| SHOULD | Standard |
+| --- | --- |
+| Happy-path data | Use Faker factories under `test-data/factories/`. |
+| Repeated values | Put repeated routes, roles, and messages in enums/constants. |
+| Action methods | Add concise JSDoc to reusable page-object actions. |
+
+| WON'T | Standard |
+| --- | --- |
+| XPath | Do not use XPath locators. |
+| Fixed waits | Do not use `page.waitForTimeout()` or fixed sleeps. |
+| Secrets | Never hardcode credentials, tokens, or environment URLs. |
+| `any` | Do not use the TypeScript `any` type. |
+| Assertions | Never remove, skip, or weaken an assertion to make a test pass. |
+| Real defects | Never heal a failure classified as a real application bug. |
+| Describe tags | Never put a tag on `test.describe()`; tag individual tests only. |
+
+## Agent governance
+
+**Audit, then edit:** inspect the relevant files, conventions, and callers before proposing or changing code. For every non-trivial task, emit this **Proposal before editing**:
+
+```text
+Proposal
+Scope: <files/behavior in scope>
+Confidence: <1-10>
+Rationale: <evidence for the approach>
+Unknowns: <unverified details, or none>
+```
+
+- **Confidence < 5:** do not proceed; ask for the missing input or explore to resolve it.
+- **Confidence 5–7:** proceed only after stating the unknowns and obtaining human approval.
+- **Confidence ≥ 8:** proceed.
+- Never invent a path, enum, environment variable, credential, or user-facing message; inspect the repository or ask.
+
+This is behavioral governance for the agent, not a hook-enforced gate.
+
+**Skills/agents index:** `.cursor/skills/` contains task skills; `.cursor/agents/` contains Cursor agents when configured in this repository.
